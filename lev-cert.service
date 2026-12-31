@@ -1,0 +1,8 @@
+[Unit]
+Description=Renew and validate LEV HTTPS certificate
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /opt/lev-alerts/setup_server.py renew
+UMask=0077

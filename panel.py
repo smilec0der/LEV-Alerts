@@ -1,4 +1,4 @@
-import base64, html, json, re, secrets, threading, time
+import access, os, html, json, re, secrets, threading, time
 from urllib.parse import parse_qs, urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from contextlib import closing
@@ -43,7 +43,7 @@ def change(db,c,p):
 
 def render(db,c,q='',ok=False):
     def form(action,label,uid=0,fields='',style=''):
-        return f"""<form method="post" action="/manage"><input type="hidden" name="csrf" value="{CSRF}">
+        return f"""<form method="post" action="{c['path']}manage"><input type="hidden" name="csrf" value="{CSRF}">
         <input type="hidden" name="action" value="{action}"><input type="hidden" name="uid" value="{uid}">
         {fields}<button class="{style}">{label}</button></form>"""
     users=db.execute('SELECT uid,name,username,enabled,admin,seen,stopped FROM members ORDER BY admin DESC,seen DESC').fetchall()
@@ -62,14 +62,15 @@ def render(db,c,q='',ok=False):
     n=sum(bool(row[5]) for row in users)
     toggle=form('pause','ادامه اسکن' if paused else 'توقف ورود',fields=f'<input type="hidden" name="value" value="{int(not paused)}">',style='plain')
     page=Path(__file__).with_name('panel.html').read_text(encoding='utf8')
+    root=c.get("path","/")
     return page.replace('%%BODY%%',f"""
-    <header><div><small dir=ltr>LEV / ALERTS &nbsp; • &nbsp; 2.0</small><h1>مدیریت ربات</h1></div>{toggle}</header>
+    <header><div><small dir=ltr>LEV / ALERTS &nbsp; • &nbsp; 3.0</small><h1>مدیریت ربات</h1></div>{toggle}<form action="{root}logout" method="post"><input type="hidden" name="csrf" value="{CSRF}"><button class="red">خروج</button></form></header>
     {'<aside>تغییرات ذخیره شد.</aside>' if ok else ''}
     <section class="metrics"><article>اعضا<b>{n}</b></article><article>دریافت‌کننده فعال<b>{sum(x[3] for x in users)}</b></article><article>مدیرها<b>{sum(x[4] for x in users)}</b></article></section>
     <aside>وضعیت اسکن &nbsp; {esc('متوقف' if paused else L.get(db,'status','شروع'))}
     <br>{'معامله فرضی باز نیست' if not pos else '<pre dir=ltr>'+esc(L.levels(pos))+'</pre>'}</aside>
     <section><h2>اعضا و دسترسی‌ها</h2>
-    <form action="/"><input name="q" value="{esc(q)}" placeholder="نام، نام کاربری یا شناسه"><button>جستجو</button><a href="/">همه</a></form>
+    <form action="{root}"><input name="q" value="{esc(q)}" placeholder="نام، نام کاربری یا شناسه"><button>جستجو</button><a href="{root}">همه</a></form>
     <p>عضو جدید پس از /start به تایید نیاز دارد. قطع ارسال، هشدار خروج را هم قطع می‌کند.</p>
     <div class="scroll"><table><thead><tr><th>عضو</th><th>شناسه تلگرام</th><th>نقش</th><th>سیگنال</th><th>دسترسی</th></tr></thead>
     <tbody>{''.join(items) or '<tr><td colspan="5">عضوی پیدا نشد</td></tr>'}</tbody></table></div></section>
@@ -89,6 +90,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(n)
         self.send_header('Content-Type','text/html; charset=utf-8')
         self.send_header('Content-Length',str(len(data)))
+        self.send_header('Referrer-Policy','no-referrer')
+        self.send_header('X-Content-Type-Options','nosniff')
         self.send_header('Cache-Control','no-store')
         self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
         for k,v in (headers or {}).items():self.send_header(k,v)
@@ -98,17 +101,26 @@ class Handler(BaseHTTPRequestHandler):
         size=int(self.headers.get('Content-Length',0))
         if not 0<size<=limit:raise ValueError()
         return self.rfile.read(size).decode()
-    def auth(self):
-        expected='Basic '+base64.b64encode(('admin:'+self.server.cfg['password']).encode()).decode()
-        if not secrets.compare_digest(self.headers.get('Authorization','').encode(),expected.encode()):
-            self.reply(401,'Login required',{'WWW-Authenticate':'Basic realm="LEV"'})
-            return False
-        return True
+    def signin(self,n=200):
+        root=self.server.cfg['path']
+        error={401:'نام کاربری یا رمز اشتباه است.',429:'تلاش زیاد. پنج دقیقه صبر کنید.'}.get(n,'')
+        form=f"""<section style="max-width:420px;margin:10vh auto;padding:30px">
+        <small dir="ltr">LEV / ALERTS</small><h1>ورود به پنل مدیریت</h1>
+        <form method="post" action="{root}login" style="display:grid">
+        <input name="csrf" type="hidden" value="{CSRF}">
+        <label for="user">نام کاربری</label><input dir="ltr" id="user" name="user" autocomplete="username" required>
+        <label for="pw">رمز عبور</label><input dir="ltr" type="password" id="pw" name="pw" autocomplete="current-password" required>
+        <button>ورود</button></form><p>{error}</p></section>"""
+        self.reply(n,Path(__file__).with_name('panel.html').read_text(encoding='utf8').replace('%%BODY%%',form))
     def do_GET(self):
-        if self.server.hook or urlsplit(self.path).path!='/':return self.reply(404)
-        if self.auth():
-            p=parse_qs(urlsplit(self.path).query)
-            with closing(L.initdb(DB)) as db:self.reply(200,render(db,self.server.cfg,p.get('q',[''])[0],'saved' in p))
+        c=self.server.cfg
+        if self.server.hook:return self.reply(404)
+        route=self.path.partition('?')[0]
+        if route==c['path'].rstrip('/'):return self.reply(303,headers={'Location':c['path']})
+        if route!=c['path']:return self.reply(404)
+        if not self.server.session(self.headers.get('Cookie','')):return self.signin()
+        p=parse_qs(urlsplit(self.path).query)
+        with closing(L.initdb(DB)) as db:self.reply(200,render(db,c,p.get('q',[''])[0],'saved' in p))
     def do_POST(self):
         c=self.server.cfg
         if self.server.hook:
@@ -118,18 +130,27 @@ class Handler(BaseHTTPRequestHandler):
                 with closing(L.initdb(DB)) as db:self.server.receive(db,c,json.loads(self.body(1048576)))
             except Exception:return self.reply(503)
             return self.reply(200,'ok')
-        if self.path!='/manage':return self.reply(404)
-        if not self.auth():return
+        root=c['path']
+        if self.path not in (root+'login',root+'logout',root+'manage'):return self.reply(404)
         try:
-            p={k:v[0] for k,v in parse_qs(self.body(4096),keep_blank_values=True).items()}
+            p={k:v[0] for k,v in parse_qs(self.body(8192),keep_blank_values=True).items()}
             if not secrets.compare_digest(p.get('csrf',''),CSRF):return self.reply(403)
+            cookie='; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age='
+            if self.path==root+'login':
+                status,token=self.server.login(self.client_address[0],p['user'],p['pw'])
+                if not token:return self.signin(status)
+                return self.reply(303,headers={'Location':root,'Set-Cookie':'__Host-lev='+token+cookie+'3600'})
+            logout=self.path==root+'logout'
+            if not self.server.session(self.headers.get('Cookie',''),logout):return self.reply(403)
+            if logout:return self.reply(303,headers={'Location':root,'Set-Cookie':'__Host-lev='+cookie+'0'})
             if p['action']=='add':p['uid']=p['uidNew'].strip()
             with closing(L.initdb(DB)) as db:change(db,c,p)
-        except Exception:return self.reply(400,'درخواست انجام نشد. شناسه، آدرس وبهوک و اتصال تلگرام را بررسی کنید. <a href="/">بازگشت</a>')
-        self.reply(303,headers={'Location':'/?saved=1'})
+        except Exception:return self.reply(400,'درخواست انجام نشد. به صفحه قبل برگردید و تنظیمات را بررسی کنید.')
+        self.reply(303,headers={'Location':root+'?saved=1'})
 
 def start(db,c,receive):
-    for hook,port in [(False,8787),(True,8788)]:
-        s=ThreadingHTTPServer(('127.0.0.1',port),Handler)
+    ctx=access.tls(os.environ['CREDENTIALS_DIRECTORY'])
+    for hook,host,port in [(False,'0.0.0.0',c['port']),(True,'127.0.0.1',8788)]:
+        s=access.Server((host,port),Handler,None if hook else ctx)
         s.hook,s.cfg,s.receive=hook,c,receive
         threading.Thread(target=s.serve_forever,daemon=True).start()

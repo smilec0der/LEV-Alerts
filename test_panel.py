@@ -7,7 +7,7 @@ from test_lev import T,sample
 class Access(u.TestCase):
     def setUp(self):
         self.db=L.initdb(':memory:')
-        self.c={'chat':1,'offset':0,'hook':'test'}
+        self.c={'chat':1,'offset':0,'hook':'test','path':'/test/'}
         bot.register(self.db,self.c)
         self.i=0
     def tearDown(self):self.db.close()
