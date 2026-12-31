@@ -97,7 +97,7 @@ def receive(db,c,u,poll=False):
         elif admin and cmd=='/status':
             v=db.execute('SELECT max(t) FROM dom').fetchone()[0]
             msg=L.get(db,'status','شروع')+'\n'+L.stamp(now)+'\nآخرین نمونه تتر '+(L.stamp(v) if v else 'ندارد')
-            msg+='\n'+' '.join(c['symbols'])
+            msg+='\n'+L.cg_status(db,now)['text']+'\n'+' '.join(c['symbols'])
         else:
             msg=f'شناسه شما {uid}\n'+('هشدار آزمایشی فعال است.\n/position /stats /stop' if enabled else 'دریافت سیگنال غیرفعال است. فعال‌سازی با مدیر است.')
             if admin:msg+='\n/status /pause /resume'

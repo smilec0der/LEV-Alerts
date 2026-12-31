@@ -4,6 +4,52 @@ from unittest.mock import patch
 import panel, access, bot, lev, setup_server
 
 class Activity(unittest.TestCase):
+    def test_cg_usage(self):
+        now=int(time.time())
+        lev.put(self.db,'newsNext',now+10000)
+        self.assertEqual(lev.cg_status(self.db,now)['state'],'pending')
+        with patch.object(lev,'fetch',return_value={'data':{'updated_at':now,'market_cap_percentage':{'usdt':6.2}}}) as call:
+            for i in range(300):
+                lev.refresh(self.db,{'cg':'demo-example'},now+i)
+                info=panel.live(self.db)['cg']
+                self.assertEqual(info['state'],'ok')
+                self.assertNotIn('demo-example',str(info))
+            call.assert_called_once_with(lev.GLOBAL,headers={'x-cg-demo-api-key':'demo-example'})
+            self.assertEqual(lev.cg_status(self.db,now+421)['state'],'pending')
+
+    def test_cg_recovery(self):
+        from urllib.error import HTTPError
+        now=int(time.time())
+        lev.put(self.db,'newsNext',now+10000)
+        with patch('builtins.print'),patch.object(lev,'dominance',side_effect=[(now,5),HTTPError('url',429,'secret',{},None),(now+600,6)]) as call:
+            lev.refresh(self.db,{},now)
+            lev.refresh(self.db,{},now+300)
+            info=lev.cg_status(self.db,now+301)
+            self.assertEqual(info['state'],'error')
+            self.assertIn('429',info['text'])
+            self.assertNotIn('secret',info['text'])
+            self.assertEqual(lev.get(self.db,'cgCheck')['success'],now)
+            lev.refresh(self.db,{},now+599)
+            self.assertEqual(call.call_count,2)
+            lev.refresh(self.db,{},now+600)
+            self.assertEqual(lev.cg_status(self.db,now+600)['state'],'ok')
+
+    def test_cg_telegram(self):
+        now=int(time.time())
+        c={'chat':123,'symbols':['BTC']}
+        bot.register(self.db,c)
+        with self.db:lev.put(self.db,'cgCheck',dict(at=now,key=True,error='HTTP 401'))
+        bot.receive(self.db,c,dict(update_id=1,message={'from':{'id':123},'chat':{'type':'private','id':123},'text':'/status'}))
+        text=self.db.execute('SELECT txt FROM delivery').fetchone()[0]
+        self.assertIn('CoinGecko',text)
+        self.assertIn('401',text)
+
+    def test_cg_stale(self):
+        now=int(time.time())
+        lev.put(self.db,'cgCheck',dict(at=now,key=True,success=now,sample=now-1190))
+        self.assertEqual(lev.cg_status(self.db,now+11)['state'],'error')
+        self.assertNotIn('secret',lev.cg_error(TimeoutError('secret')))
+
     def setUp(self):
         self.db=lev.initdb(':memory:')
         self.addCleanup(self.db.close)

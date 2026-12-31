@@ -58,7 +58,7 @@ def live(db):
     pos = L.get(db,'pos')
     paused = L.get(db,'paused',False)
     def result(mode,title,note):
-        return dict(mode=mode,title=title,note=note,paused=paused,
+        return dict(mode=mode,title=title,note=note,paused=paused,cg=L.cg_status(db,now),
                     position=L.levels(pos) if pos else '',
                     clock=L.datetime.fromtimestamp(tick,L.TZ).strftime('%H:%M:%S UTC+3') if tick else '—')
     if not tick:
@@ -91,6 +91,7 @@ const card=document.getElementById('live');
 const label=document.getElementById('scanTitle');
 const note=document.getElementById('scanNote');
 const clock=document.getElementById('scanTime');
+const cg=document.getElementById('cgHealth');
 const levels=document.getElementById('scanLevels');
 const toggle=document.querySelector('header form input[name=value]');
 async function refresh(){
@@ -105,6 +106,8 @@ async function refresh(){
     label.textContent=data.title;
     note.textContent=data.note;
     clock.textContent=data.clock;
+    cg.dataset.state=data.cg.state;
+    cg.textContent=data.cg.text;
     levels.textContent=data.position;
     levels.hidden=!data.position;
     if(toggle){
@@ -116,6 +119,8 @@ async function refresh(){
     label.textContent='ارتباط با پنل قطع شده';
     note.textContent='آخرین وضعیت قابل تایید نیست. اتصال دوباره بررسی می‌شود.';
     levels.hidden=true;
+    cg.dataset.state='pending';
+    cg.textContent='CoinGecko | وضعیت اتصال نامشخص است';
   }finally{
     clearTimeout(timer);
     setTimeout(refresh,3000);
@@ -155,6 +160,7 @@ def render(db,c,q='',ok=False):
       <div id="scanNote">{esc(info['note'])}</div>
       <pre dir="ltr" id="scanLevels" {'' if info['position'] else 'hidden'}>{esc(info['position'])}</pre>
       <div class="scanClock">آخرین گزارش ربات &nbsp; <time id="scanTime" dir="ltr">{info['clock']}</time></div>
+      <div id="cgHealth" data-state="{info['cg']['state']}">{esc(info['cg']['text'])}</div>
       <noscript>برای نمایش زنده، جاوااسکریپت را فعال کنید.</noscript>
     </aside><script defer src="{root}activity.js"></script>
     <section class="metrics"><article>اعضا<b>{n}</b></article><article>دریافت‌کننده فعال<b>{sum(x[3] for x in users)}</b></article><article>مدیرها<b>{sum(x[4] for x in users)}</b></article></section>

@@ -192,20 +192,56 @@ def monitor(db,p,now):
             put(db,'pos',p)
     return 'پیگیری خروج' if not hit else 'خروج ثبت شد'
 
+def cg_error(exc):
+    code=getattr(exc,'code',None)
+    if isinstance(code,int):
+        return {401:'کلید ارسال نشده یا نامعتبر است (401)',403:'دسترسی رد شد (403)',
+                429:'محدودیت درخواست (429)'}.get(code,f'خطای HTTP {code}')
+    if isinstance(getattr(exc,'reason',exc),TimeoutError):return 'پایان مهلت اتصال'
+    if isinstance(exc,OSError):return 'اتصال شبکه برقرار نشد'
+    if str(exc)=='stale dominance':return 'زمان یا مقدار داده معتبر نیست'
+    return 'پاسخ قابل استفاده نیست'
+
+def cg_status(db,now):
+    # Read the last scheduled check. Dashboard polling must never spend API credits.
+    check=get(db,'cgCheck',{})
+    if not check:return {'state':'pending','text':'CoinGecko | منتظر اولین بررسی خودکار'}
+    at=check['at']
+    success=check.get('success')
+    error=check.get('error')
+    if not 0<=now-at<=420:
+        state,label='pending','وضعیت به‌روز نیست'
+    elif error:
+        state,label='error',error
+    elif not -90<=now-check['sample']<=1200:
+        state,label='error','داده قدیمی است'
+    else:
+        state,label='ok','اتصال موفق'
+    key='Demo' if check['key'] else 'بدون کلید'
+    last=stamp(success) if success else 'هنوز دریافت نشده'
+    text=f'CoinGecko ({key}) | {label}\nآخرین بررسی {stamp(at)}\nآخرین دریافت موفق {last}'
+    if error and state=='pending':text+='\nآخرین خطا '+error
+    return {'state':state,'text':text}
+
 def refresh(db,c,now):
     for k,delay,func in [('global',300,lambda:dominance(c,now)),('news',1800,lambda:calendar(now))]:
         if get(db,k+'Next',0)>now:continue
+        if k=='global':
+            check=dict(at=now,key=bool(c.get('cg')),success=get(db,'cgCheck',{}).get('success'))
         try:
             x=func()
             with db:
                 if k=='global':
                     db.execute('REPLACE INTO dom VALUES(?,?)',x)
                     db.execute('DELETE FROM dom WHERE t<?',(now-86400,))
+                    put(db,'cgCheck',dict(check,success=now,sample=x[0]))
                 else:put(db,'news',[now,x[0],x[1]])
                 put(db,k+'Next',now+delay)
         except Exception as e:
             print(k,type(e).__name__,flush=True)
-            with db:put(db,k+'Next',now+(600 if k=='news' else 180))
+            with db:
+                if k=='global':put(db,'cgCheck',dict(check,error=cg_error(e)))
+                put(db,k+'Next',now+(600 if k=='news' else 300))
 
 def scan(db,c,now,progress=None):
     end=now//300*300
