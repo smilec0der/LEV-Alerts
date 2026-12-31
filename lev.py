@@ -207,7 +207,7 @@ def refresh(db,c,now):
             print(k,type(e).__name__,flush=True)
             with db:put(db,k+'Next',now+(600 if k=='news' else 180))
 
-def scan(db,c,now):
+def scan(db,c,now,progress=None):
     end=now//300*300
     if get(db,'block',0)>=end or get(db,'scan',0)==end:return get(db,'status','انتظار')
     news=get(db,'news')
@@ -220,11 +220,13 @@ def scan(db,c,now):
         if get(db,'scan',0)!=end and get(db,'lastFailure',0)==end:return '⛔ داده ناقص در آخرین اسکن'
         return 'انتظار کندل بسته بعدی'
     if now-end<5:return 'انتظار کندل بسته بعدی'
+    if progress:progress('بررسی روند بیت‌کوین')
     btc=bars('BTC',now)
     if btc[-1][0]<end-300 or not hours(btc,end):raise ValueError('BTC')
     failures=[]
-    for sym in c['symbols']:
+    for index,sym in enumerate(c['symbols'],1):
         if time.time()>end+85:return 'زمان سیگنال گذشته'
+        if progress:progress(f"بررسی {sym}  ·  نماد {index} از {len(c['symbols'])}")
         try:
             if sym!='BTC':time.sleep(.26)
             rows=btc if sym=='BTC' else bars(sym,now)

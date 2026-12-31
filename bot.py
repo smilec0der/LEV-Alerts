@@ -154,6 +154,7 @@ def worker(c,fn,delay):
         time.sleep(delay)
 
 def loop(db,c):
+    import panel
     with db:L.queue(db,'🟢 سرویس LEV شروع شد. وضعیت داده را با /status ببینید.')
     while True:
         start=time.time()
@@ -162,7 +163,7 @@ def loop(db,c):
             if p:status=L.monitor(db,p,int(time.time()))
             L.refresh(db,c,int(time.time()))
             if not p:
-                status='توقف به درخواست کاربر' if L.get(db,'paused') else L.scan(db,c,int(time.time()))
+                status='توقف به درخواست کاربر' if L.get(db,'paused') else L.scan(db,c,int(time.time()),progress=panel.scanning)
             if not L.get(db,'pos') and not L.get(db,'paused'):
                 if not L.get(db,'news') or time.time()-L.get(db,'news')[0]>3600:status='⛔ تقویم خبری در دسترس نیست'
                 if not db.execute('SELECT 1 FROM dom WHERE t>?',(time.time()-1200,)).fetchone():status='⛔ داده دامیننس تتر موجود نیست'
@@ -178,6 +179,7 @@ def loop(db,c):
                     L.queue(db,status)
                     L.put(db,'warn',time.time()+900)
                 elif old.startswith('⛔') and not status.startswith('⛔'):L.queue(db,'وضعیت جدید | '+status)
+        panel.completed(status)
         time.sleep(max(2,12-(time.time()-start)))
 
 if __name__=='__main__':

@@ -3,6 +3,36 @@ from urllib.parse import urlencode
 from unittest.mock import patch
 import panel, access, bot, lev, setup_server
 
+class Activity(unittest.TestCase):
+    def setUp(self):
+        self.db=lev.initdb(':memory:')
+        self.addCleanup(self.db.close)
+        self.enterContext(patch.object(panel,'activity',(0,False,'')))
+    def test_stale(self):
+        self.assertEqual(panel.live(self.db)['mode'],'wait')
+        with patch('time.time',return_value=10):
+            panel.scanning('SOL')
+        self.assertEqual(panel.live(self.db)['mode'],'error')
+    def test_states(self):
+        for status,expected in [('بدون موقعیت معتبر | 12:00','ready'),('توقف خبری ±۳۰ دقیقه','wait'),('انتظار داده چهار ساعته دامیننس','wait'),('⛔ خطا','error')]:
+            panel.completed(status)
+            self.assertEqual(panel.live(self.db)['mode'],expected)
+    def test_open_when_paused(self):
+        panel.completed('پیگیری خروج')
+        lev.put(self.db,'paused',True)
+        lev.put(self.db,'pos',{'sym':'BTC'})
+        with patch.object(lev,'levels',return_value='BTC'):
+            self.assertEqual(panel.live(self.db)['mode'],'open')
+    def test_progress(self):
+        now=int(time.time())//300*300+10
+        lev.put(self.db,'news',[now,[]])
+        rows=[[now-10]]*90
+        reports=[]
+        with patch('time.time',return_value=now),patch.object(lev,'bias',return_value=1),patch.object(lev,'bars',return_value=rows),patch.object(lev,'hours',return_value=True),patch.object(lev,'signal',return_value=None):
+            lev.scan(self.db,{'symbols':['BTC']},now,reports.append)
+        self.assertIn('BTC',reports[-1])
+
+
 class SignIn(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -48,11 +78,24 @@ class SignIn(unittest.TestCase):
         self.assertEqual(h['Location'],self.root)
         self.assertIn('Secure; HttpOnly; SameSite=Strict',h['Set-Cookie'])
         key=h['Set-Cookie'].split(';')[0]
-        self.assertIn(self.root+'manage',self.req(self.root,cookie=key)[1])
+        html=self.req(self.root,cookie=key)[1]
+        self.assertIn(self.root+'manage',html)
+        self.assertIn(self.root+'activity.js',html)
+        self.assertEqual(self.req(self.root+'activity')[0],401)
+        self.assertIn('fetch(',self.req(self.root+'activity.js',cookie=key)[1])
+        import json
+        with patch.object(panel,'activity',(time.time(),True,'BTC')):
+            n,data,h=self.req(self.root+'activity',cookie=key)
+            self.assertEqual(n,200)
+            self.assertEqual(json.loads(data)['mode'],'search')
+            self.assertIn('application/json',h['Content-Type'])
         self.assertEqual(self.req(self.root+'manage',{},key)[0],400)
         self.assertEqual(self.req(self.root+'manage',dict(action='pause',value='1'),key)[0],403)
         self.assertEqual(self.req(self.root+'manage',dict(csrf=panel.CSRF,action='pause',value='1'),key)[0],303)
+        with patch.object(panel,'activity',(time.time(),True,'BTC')):
+            self.assertEqual(json.loads(self.req(self.root+'activity',cookie=key)[1])['mode'],'wait')
         self.assertEqual(self.req(self.root+'logout',dict(csrf=panel.CSRF),key)[0],303)
+        self.assertEqual(self.req(self.root+'activity',cookie=key)[0],401)
         self.assertIn('current-password',self.req(self.root,cookie=key)[1])
     def test_throttle(self):
         with patch('access.digest',return_value='invalid'):

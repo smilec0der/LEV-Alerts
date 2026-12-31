@@ -41,6 +41,90 @@ def change(db,c,p):
                 db.execute("DELETE FROM delivery WHERE uid=? AND kind='signal'",(uid,))
         else:raise ValueError()
 
+# The worker and HTTPS server share one process. A restart clears old activity.
+activity = (0, False, '')
+
+def scanning(detail):
+    global activity
+    activity = (time.time(), True, detail)
+
+def completed(status):
+    global activity
+    activity = (time.time(), False, status)
+
+def live(db):
+    tick, busy, detail = activity
+    now = time.time()
+    pos = L.get(db,'pos')
+    paused = L.get(db,'paused',False)
+    def result(mode,title,note):
+        return dict(mode=mode,title=title,note=note,paused=paused,
+                    position=L.levels(pos) if pos else '',
+                    clock=L.datetime.fromtimestamp(tick,L.TZ).strftime('%H:%M:%S UTC+3') if tick else '—')
+    if not tick:
+        return result('wait','در حال راه‌اندازی اسکنر','منتظر اولین گزارش ربات')
+    if not 0 <= now-tick <= 60:
+        return result('error','وضعیت اسکنر به‌روز نیست','بیش از یک دقیقه از آخرین گزارش گذشته است. سرویس را بررسی کنید.')
+    if detail.startswith('⛔'):
+        return result('error','اختلال در پیگیری خروج' if pos else 'اسکن بازار کامل نشد',detail)
+    if pos:
+        return result('open','در حال پیگیری خروج از موقعیت فرضی','ورودهای جدید متوقف‌اند' if paused else 'تا بسته شدن این موقعیت، ورود جدید بررسی نمی‌شود.')
+    if paused:
+        return result('wait','جستجوی موقعیت متوقف شده','برای شروع دوباره، ادامه اسکن را بزنید.')
+    if busy:
+        return result('search','در حال جستجوی موقعیت مناسب',detail)
+    if detail.startswith('توقف خبری'):
+        return result('wait','توقف موقت به دلیل خبر مهم',detail)
+    if detail.startswith('انتظار داده'):
+        return result('wait','در حال جمع‌آوری داده‌های بازار',detail)
+    if detail=='دامیننس خنثی':
+        return result('wait','منتظر تغییر دامیننس تتر','فعلا جهت مناسب برای ورود مشخص نیست.')
+    if detail.startswith('بدون موقعیت معتبر') or detail=='انتظار کندل بسته بعدی':
+        note = 'در بررسی قبلی موقعیتی پیدا نشد. ' if detail.startswith('بدون') else ''
+        return result('ready','اسکنر فعال است · منتظر کندل بعدی',note+'بررسی بعدی پس از بسته شدن کندل پنج‌دقیقه‌ای')
+    if detail in ('خروج ثبت شد','زمان سیگنال گذشته','پیگیری خروج'):
+        return result('wait','منتظر فرصت بعدی',detail if detail!='پیگیری خروج' else 'موقعیت بسته شد')
+    return result('wait','در انتظار بررسی بازار',detail)
+
+LIVE_JS = """
+const card=document.getElementById('live');
+const label=document.getElementById('scanTitle');
+const note=document.getElementById('scanNote');
+const clock=document.getElementById('scanTime');
+const levels=document.getElementById('scanLevels');
+const toggle=document.querySelector('header form input[name=value]');
+async function refresh(){
+  const abort=new AbortController();
+  const timer=setTimeout(()=>abort.abort(),6000);
+  try {
+    const res=await fetch('activity',{cache:'no-store',signal:abort.signal});
+    if(res.status===401){location.replace('./');return;}
+    if(!res.ok)throw Error();
+    const data=await res.json();
+    card.dataset.mode=data.mode;
+    label.textContent=data.title;
+    note.textContent=data.note;
+    clock.textContent=data.clock;
+    levels.textContent=data.position;
+    levels.hidden=!data.position;
+    if(toggle){
+      toggle.value=data.paused?'0':'1';
+      toggle.form.querySelector('button').textContent=data.paused?'ادامه اسکن':'توقف ورود';
+    }
+  }catch(e){
+    card.dataset.mode='error';
+    label.textContent='ارتباط با پنل قطع شده';
+    note.textContent='آخرین وضعیت قابل تایید نیست. اتصال دوباره بررسی می‌شود.';
+    levels.hidden=true;
+  }finally{
+    clearTimeout(timer);
+    setTimeout(refresh,3000);
+  }
+}
+refresh();
+"""
+
+
 def render(db,c,q='',ok=False):
     def form(action,label,uid=0,fields='',style=''):
         return f"""<form method="post" action="{c['path']}manage"><input type="hidden" name="csrf" value="{CSRF}">
@@ -56,7 +140,7 @@ def render(db,c,q='',ok=False):
         rm=form('remove','حذف نقش',uid,style='plain') if admin and uid!=c['chat'] else ''
         items.append(f"""<tr><td><strong>{esc(name or 'بدون نام')}</strong><br><bdi>{esc('@'+user if user else '—')}</bdi></td>
         <td>{uid}</td><td>{role} {rm}</td><td>{'🟢 فعال' if active else 'غیرفعال'}</td><td>{access}</td></tr>""")
-    pos=L.get(db,'pos')
+    info=live(db)
     paused=L.get(db,'paused',False)
     url=L.get(db,'webhook','')
     n=sum(bool(row[5]) for row in users)
@@ -66,9 +150,14 @@ def render(db,c,q='',ok=False):
     return page.replace('%%BODY%%',f"""
     <header><div><small dir=ltr>LEV / ALERTS &nbsp; • &nbsp; 3.0</small><h1>مدیریت ربات</h1></div>{toggle}<form action="{root}logout" method="post"><input type="hidden" name="csrf" value="{CSRF}"><button class="red">خروج</button></form></header>
     {'<aside>تغییرات ذخیره شد.</aside>' if ok else ''}
+    <aside id="live" data-mode="{info['mode']}">
+      <div class="pulseRow"><span class="dot" aria-hidden="true"></span><strong id="scanTitle" role="status">{esc(info['title'])}</strong></div>
+      <div id="scanNote">{esc(info['note'])}</div>
+      <pre dir="ltr" id="scanLevels" {'' if info['position'] else 'hidden'}>{esc(info['position'])}</pre>
+      <div class="scanClock">آخرین گزارش ربات &nbsp; <time id="scanTime" dir="ltr">{info['clock']}</time></div>
+      <noscript>برای نمایش زنده، جاوااسکریپت را فعال کنید.</noscript>
+    </aside><script defer src="{root}activity.js"></script>
     <section class="metrics"><article>اعضا<b>{n}</b></article><article>دریافت‌کننده فعال<b>{sum(x[3] for x in users)}</b></article><article>مدیرها<b>{sum(x[4] for x in users)}</b></article></section>
-    <aside>وضعیت اسکن &nbsp; {esc('متوقف' if paused else L.get(db,'status','شروع'))}
-    <br>{'معامله فرضی باز نیست' if not pos else '<pre dir=ltr>'+esc(L.levels(pos))+'</pre>'}</aside>
     <section><h2>اعضا و دسترسی‌ها</h2>
     <form action="{root}"><input name="q" value="{esc(q)}" placeholder="نام، نام کاربری یا شناسه"><button>جستجو</button><a href="{root}">همه</a></form>
     <p>عضو جدید پس از /start به تایید نیاز دارد. قطع ارسال، هشدار خروج را هم قطع می‌کند.</p>
@@ -85,15 +174,15 @@ class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
         self.connection.settimeout(8)
-    def reply(self,n,txt='',headers=None):
+    def reply(self,n,txt='',headers=None,mime='text/html'):
         data=txt.encode()
         self.send_response(n)
-        self.send_header('Content-Type','text/html; charset=utf-8')
+        self.send_header('Content-Type',mime+'; charset=utf-8')
         self.send_header('Content-Length',str(len(data)))
         self.send_header('Referrer-Policy','no-referrer')
         self.send_header('X-Content-Type-Options','nosniff')
         self.send_header('Cache-Control','no-store')
-        self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+        self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
         for k,v in (headers or {}).items():self.send_header(k,v)
         self.end_headers()
         self.wfile.write(data)
@@ -117,6 +206,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.hook:return self.reply(404)
         route=self.path.partition('?')[0]
         if route==c['path'].rstrip('/'):return self.reply(303,headers={'Location':c['path']})
+        if route in (c['path']+'activity',c['path']+'activity.js'):
+            if not self.server.session(self.headers.get('Cookie','')):return self.reply(401)
+            if route.endswith('.js'):return self.reply(200,LIVE_JS,mime='text/javascript')
+            with closing(L.initdb(DB)) as db:
+                db.execute('BEGIN')
+                return self.reply(200,json.dumps(live(db)),mime='application/json')
         if route!=c['path']:return self.reply(404)
         if not self.server.session(self.headers.get('Cookie','')):return self.signin()
         p=parse_qs(urlsplit(self.path).query)
