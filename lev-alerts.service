@@ -1,0 +1,28 @@
+[Unit]
+Description=LEV paper signal alerts
+After=network-online.target time-sync.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=lev-alerts
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/lev-alerts
+LoadCredential=config.json:/etc/lev-alerts/config.json
+ExecStart=/usr/bin/python3 -Bu /opt/lev-alerts/bot.py run %d/config.json
+Restart=on-failure
+RestartSec=20
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
