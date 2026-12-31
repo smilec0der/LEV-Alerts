@@ -35,23 +35,49 @@ DB = Path('/var/lib/lev-alerts/lev.sqlite')
 CONFIG = setup.CONFIG
 BACKUPS = Path('/var/backups/lev-alerts')
 MENU = (
-    'وضعیت و آمار ربات     | Status',
-    'لینک و نام کاربری پنل | Panel URL',
-    'شروع سرویس            | Start',
-    'توقف کامل سرویس       | Stop',
-    'راه‌اندازی مجدد       | Restart',
-    'اجرای خودکار در بوت   | Auto-start',
-    'گزارش خطا و فعالیت    | Logs',
-    'تغییر نام و رمز ورود  | Login',
-    'تغییر پورت پنل        | Port',
-    'ساخت مسیر تصادفی جدید | New path',
-    'بررسی اتصال پنل       | HTTPS check',
-    'بررسی و تمدید گواهی   | Certificate',
-    'توقف یا ادامه ورودها  | Pause / Resume',
-    'اعضا و مدیران تلگرام  | Members',
-    'پشتیبان تنظیمات و داده | Backup',
-    'تست اتصال و گزارش تلگرام | Diagnostics',
+    'Bot status and statistics',
+    'Show panel URL and username',
+    'Start service',
+    'Stop service',
+    'Restart service',
+    'Manage auto-start on boot',
+    'View recent logs',
+    'Change username and password',
+    'Change HTTPS port',
+    'Generate a new panel path',
+    'Check HTTPS connection',
+    'Check or renew certificate',
+    'Pause or resume new signals',
+    'Manage Telegram members and admins',
+    'Back up settings and database',
+    'Run diagnostics and send report',
 )
+
+# Translate existing journal entries only for the local console.
+LOG_LABELS = {
+    '\u067e\u06cc\u06af\u06cc\u0631\u06cc \u062e\u0631\u0648\u062c': 'Monitoring exit',
+    '\u062e\u0631\u0648\u062c \u062b\u0628\u062a \u0634\u062f': 'Exit recorded',
+    '\u062a\u0642\u0648\u06cc\u0645 \u062e\u0628\u0631\u06cc \u062f\u0631 \u062f\u0633\u062a\u0631\u0633 \u0646\u06cc\u0633\u062a': 'News calendar unavailable',
+    '\u062a\u0648\u0642\u0641 \u062e\u0628\u0631\u06cc \u00b1\u06f3\u06f0 \u062f\u0642\u06cc\u0642\u0647': 'News pause (+/- 30 min)',
+    '\u0627\u0646\u062a\u0638\u0627\u0631 \u062f\u0627\u062f\u0647 \u0686\u0647\u0627\u0631 \u0633\u0627\u0639\u062a\u0647 \u062f\u0627\u0645\u06cc\u0646\u0646\u0633': 'Waiting for four hours of dominance data',
+    '\u062f\u0627\u0645\u06cc\u0646\u0646\u0633 \u062e\u0646\u062b\u06cc': 'Neutral dominance',
+    '\u062f\u0627\u062f\u0647 \u0646\u0627\u0642\u0635 \u062f\u0631 \u0622\u062e\u0631\u06cc\u0646 \u0627\u0633\u06a9\u0646': 'Incomplete data in last scan',
+    '\u0627\u0646\u062a\u0638\u0627\u0631 \u06a9\u0646\u062f\u0644 \u0628\u0633\u062a\u0647 \u0628\u0639\u062f\u06cc': 'Waiting for the next candle close',
+    '\u0632\u0645\u0627\u0646 \u0633\u06cc\u06af\u0646\u0627\u0644 \u06af\u0630\u0634\u062a\u0647': 'Signal expired',
+    '\u062a\u0648\u0642\u0641 \u0628\u0647 \u062f\u0631\u062e\u0648\u0627\u0633\u062a \u06a9\u0627\u0631\u0628\u0631': 'Paused by user',
+    '\u0628\u062f\u0648\u0646 \u0645\u0648\u0642\u0639\u06cc\u062a \u0645\u0639\u062a\u0628\u0631': 'No valid setup',
+    '\u062f\u0627\u062f\u0647 \u062f\u0627\u0645\u06cc\u0646\u0646\u0633 \u062a\u062a\u0631 \u0645\u0648\u062c\u0648\u062f \u0646\u06cc\u0633\u062a': 'USDT dominance unavailable',
+    '\u0627\u062e\u062a\u0644\u0627\u0644 \u062f\u0631 \u067e\u06cc\u06af\u06cc\u0631\u06cc \u062e\u0631\u0648\u062c\u060c \u0642\u06cc\u0645\u062a \u0631\u0627 \u0628\u0631\u0631\u0633\u06cc \u06a9\u0646\u06cc\u062f': 'Exit tracking failed. Check price',
+    '\u062f\u0627\u062f\u0647 \u0628\u0627\u0632\u0627\u0631 \u0646\u0627\u0642\u0635\u060c \u0627\u0633\u06a9\u0646 \u06a9\u0627\u0645\u0644 \u0646\u0634\u062f': 'Incomplete market data. Scan failed',
+    '\u0627\u0646\u062a\u0638\u0627\u0631': 'Waiting',
+    '\u26d4': 'ERROR:',
+}
+
+def english_logs(lines):
+    for message in sorted(LOG_LABELS, key=len, reverse=True):
+        lines = lines.replace(message, LOG_LABELS[message])
+    return re.sub(r'[\u0600-\u06ff\u200c][\u0600-\u06ff\u200c ]*', '[untranslated log] ', lines)
+
 def yes(prompt):
     return input(prompt + ' [y/N] ').strip().lower() == 'y'
 
@@ -103,7 +129,7 @@ def edit(c, choice):
         new['path'] = '/' + secrets.token_urlsafe(24) + '/'
     else:
         raise ValueError('Invalid choice')
-    if not yes('ذخیره تغییر و راه‌اندازی مجدد سرویس فعال؟ Apply and restart if active?'):
+    if not yes('Apply and restart if active?'):
         return
     was_active = state() == 'active'
     old = CONFIG.read_bytes()
@@ -144,7 +170,6 @@ def members(db,c):
             print(uid, re.sub('[^a-zA-Z0-9_]', '', user or '')[:40],
                   'opt-out' if stopped else 'on' if enabled else 'off',
                   'owner' if uid == c['chat'] else 'admin' if admin else 'member', sep=' | ')
-        print('1 دریافت فعال   2 قطع دریافت   3 افزودن مدیر   4 حذف مدیر')
         op = input('1 on / 2 off / 3 add admin / 4 remove admin / n next / p prev / 0 back: ').strip()
         if op in ('0',''):
             return
@@ -194,7 +219,7 @@ def dispatch(n,c):
         for key in ('token','cg','hook','digest','path','salt'):
             if c.get(key):
                 logs = logs.replace(c[key],'[hidden]')
-        print(logs)
+        print(english_logs(logs))
     elif n in (8,9,10):
         edit(c,n)
     elif n == 11:
@@ -231,20 +256,20 @@ def main():
         while True:
             try:
                 c = json.loads(CONFIG.read_bytes())
-                print('\n'+'─'*42)
-                print(' LEV ALERTS   /   Ubuntu    •   '+state())
+                print('\n'+'-'*42)
+                print(' LEV ALERTS   /   Ubuntu    |   '+state())
                 print(' HTTPS :',c['port'],'  |   Telegram + Web')
-                print('─'*42)
+                print('-'*42)
                 for i,label in enumerate(MENU,1):
                     print(f' {i:2}  {label}')
-                print('  0  خروج | Exit')
+                print('  0  Exit')
                 option = input('LEV > ').strip()
                 if option in ('0','q','exit'):
                     return
                 dispatch(int(option),c)
             except (OSError,ValueError,KeyError,RuntimeError,sp.SubprocessError,sqlite3.Error) as e:
                 print('Failed:',str(e) if type(e) is ValueError and str(e) else type(e).__name__)
-            input('\nEnter ↵  ')
+            input('\nPress Enter to continue... ')
 
 if __name__ == '__main__':
     try:
